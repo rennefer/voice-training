@@ -332,6 +332,7 @@ class ReportActivity : BrassActivity() {
                         PartEncoder(pcm).encode(Part(0, 0, pcm.length() / 2), Quality.VOICE, false, mp3)
                     }
                 } catch (e: Exception) { mp3.delete() }
+                SessionFolder.backup(this@ReportActivity)   // the recording too
                 saveBtn.text = "Saved ✓"
                 Celebration.check(this@ReportActivity, before)
             }
@@ -340,6 +341,24 @@ class ReportActivity : BrassActivity() {
             Celebration.check(this, before)
         }
         Toast.makeText(this, "Session saved", Toast.LENGTH_SHORT).show()
+        suggestFolder()
+    }
+
+    /** Once: suggest keeping sessions in a folder, so they survive reinstalling the app. */
+    private fun suggestFolder() {
+        val p = getSharedPreferences("voice", MODE_PRIVATE)
+        if (SessionFolder.folder(this) != null || p.getBoolean("folderAsked", false)) return
+        p.edit().putBoolean("folderAsked", true).apply()
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Keep sessions safe?")
+            .setMessage("Saved sessions live inside the app and are lost if it is uninstalled. Choose a folder on the phone (e.g. Documents/Recorder) and every session is kept there too — after a reinstall, pick the same folder to get them back.")
+            .setPositiveButton("Choose folder") { _, _ -> pickFolder.launch(null) }
+            .setNegativeButton("Not now", null)
+            .show()
+    }
+
+    private val pickFolder = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) SessionFolder.choose(this, uri) { Toast.makeText(this, "Sessions are now kept in the folder too", Toast.LENGTH_LONG).show() }
     }
 
     private fun exportPdf() {

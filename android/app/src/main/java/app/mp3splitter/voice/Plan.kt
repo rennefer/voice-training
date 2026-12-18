@@ -111,7 +111,10 @@ object PlanStore {
 
     fun save(ctx: Context, plan: Plan?) {
         val f = file(ctx)
-        if (plan == null) f.delete() else { f.parentFile?.mkdirs(); f.writeText(plan.toJson().toString()) }
+        if (plan == null) { f.delete(); SessionFolder.deletePlan(ctx) } else { f.parentFile?.mkdirs(); f.writeText(plan.toJson().toString()); SessionFolder.backup(ctx) }
         current = plan; loaded = true
     }
+
+    /** Read the plan file again (it was restored from the sessions folder). */
+    fun reload(ctx: Context) { loaded = false; load(ctx) }
 }

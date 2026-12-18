@@ -160,9 +160,13 @@ object VoiceStore {
     fun save(ctx: Context, s: Session) {
         File(dir(ctx), "${s.id}.json").writeText(s.toJson().toString())
         cache = null
+        SessionFolder.backup(ctx)   // copy to the user's sessions folder, if one is chosen
     }
 
-    fun delete(ctx: Context, id: Long) { File(dir(ctx), "$id.json").delete(); audioFile(ctx, id).delete(); cache = null }
+    fun delete(ctx: Context, id: Long) { File(dir(ctx), "$id.json").delete(); audioFile(ctx, id).delete(); cache = null; SessionFolder.delete(ctx, id) }
+
+    /** Forget the in-memory list (files changed on disk, e.g. restored from the sessions folder). */
+    fun invalidate() { cache = null }
 
     /** Saved recording of a session (MP3). */
     fun audioFile(ctx: Context, id: Long) = File(dir(ctx), "$id.mp3")

@@ -147,6 +147,7 @@ class VoiceActivity : BrassActivity() {
 
         applyTarget()
         if (!settings.directionChosen) askDirection()
+        SessionFolder.restore(this)   // sessions in the chosen folder that the app doesn't have (e.g. after a reinstall)
     }
 
     /** First visit: ask which voice the user is training toward. */

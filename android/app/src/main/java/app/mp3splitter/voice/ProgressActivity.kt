@@ -12,6 +12,17 @@ import java.util.Locale
 /** Median pitch and other measures over time, plus the list of saved sessions. */
 class ProgressActivity : BrassActivity() {
     private lateinit var body: LinearLayout
+    private lateinit var folderBox: LinearLayout
+
+    /** The system folder picker: the chosen folder keeps a copy of every session. */
+    private val pickFolder = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        android.widget.Toast.makeText(this, "Copying sessions to the folder…", android.widget.Toast.LENGTH_SHORT).show()
+        SessionFolder.choose(this, uri) { restored ->
+            android.widget.Toast.makeText(this, if (restored > 0) "$restored sessions brought back from the folder" else "Sessions are now kept in the folder too", android.widget.Toast.LENGTH_LONG).show()
+            renderFolder(); render()
+        }
+    }
     private var range = 1 // 0 week, 1 month, 2 all
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -22,8 +33,31 @@ class ProgressActivity : BrassActivity() {
         val tabs = TabBar(this).apply { setOptions(listOf("Week", "Month", "All")); select(range) }
         tabs.onSelect = { range = it; render() }
         c.add(tabs, 14)
+        folderBox = col()
+        c.add(folderBox, 12)
         body = col()
         c.add(body)
+        renderFolder()
+        SessionFolder.restore(this) { render() }
+    }
+
+    /** Where sessions are kept: a folder on the phone that survives reinstalling the app. */
+    private fun renderFolder() {
+        folderBox.removeAllViews()
+        val label = SessionFolder.label(this)
+        val p = panel(col(), 14, 12)
+        if (label != null) {
+            val r = row()
+            r.add(text("Sessions are also kept in\n$label", 13f, Brass.TEXT), weight = 1f)
+            r.add(text("Change", 13f, Brass.BRASS_TEXT, "medium").apply { setPadding(dp(12), dp(8), dp(4), dp(8)); setOnClickListener { pickFolder.launch(null) } },
+                w = LinearLayout.LayoutParams.WRAP_CONTENT)
+            p.add(r)
+        } else {
+            p.add(text("Keep your sessions in a folder on the phone", 14f, Brass.TEXT, "medium"))
+            p.add(text("Then they survive reinstalling or updating the app. Pick or create a folder, e.g. Documents/Recorder. After a reinstall, pick the same folder to get everything back.", 12f, Brass.TEXT_SOFT), 4)
+            p.add(ghostButton("Choose folder") { pickFolder.launch(null) }, 10)
+        }
+        folderBox.add(p)
     }
 
     override fun onResume() { super.onResume(); if (::body.isInitialized) render() }
