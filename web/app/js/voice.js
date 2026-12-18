@@ -53,9 +53,8 @@ export function voiceScreen(root) {
     goalSwitch(() => go('#/voice')),
     el('div.row', { style: { alignItems: 'flex-end', marginTop: '6px' } }, el('div.row.grow', { style: { alignItems: 'flex-end', gap: '8px' } }, hz, el('div.soft', { style: { fontSize: '18px', paddingBottom: '8px' } }, 'Hz')), tb),
     range, chart,
-    el('div.panel.col', { style: { gap: '6px' } }, mRes, mW, mVol, mBr, goalText),
-    el('div.spacer'),
     el('div.row', { style: { gap: '16px' } }, el('button.ghost.grow', { onclick: () => go('#/exercises') }, 'Exercises'), rec, el('button.ghost.grow', { onclick: () => go('#/today') }, 'Today')),
+    el('div.panel.col', { style: { gap: '6px' } }, mRes, mW, mVol, mBr, goalText),
   );
   applyTarget();
   if (!set.directionChosen) {

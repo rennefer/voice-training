@@ -122,6 +122,15 @@ class VoiceActivity : BrassActivity() {
         chart = PitchChartView(this).apply { background = Brass.panel(16 * d); idleText = "Tap the brass button and speak" }
         c.addView(chart, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220)).apply { topMargin = dp(8) })
 
+        // Exercises · Record · Today right under the graph, so the button is on screen without scrolling
+        val bottom = row()
+        bottom.add(ghostButton("Exercises") { startActivity(Intent(this, ExercisesActivity::class.java)) }, weight = 1f)
+        val (rb, glyph) = recordButton(68) { if (analyzer?.isRunning == true) stopLive() else requestStart() }
+        recGlyph = glyph; setGlyph(glyph, false)
+        bottom.addView(rb, LinearLayout.LayoutParams(dp(68), dp(68)).apply { leftMargin = dp(16); rightMargin = dp(16) })
+        bottom.add(ghostButton("Today") { startActivity(Intent(this, ScoreActivity::class.java)) }, weight = 1f)
+        c.add(bottom, 12)
+
         val meters = panel(col(), 16, 10)
         mRes = MeterView(this, "Resonance", "Dark", "Bright")
         mWeight = MeterView(this, "Vocal weight", "Heavy", "Light")
@@ -136,14 +145,6 @@ class VoiceActivity : BrassActivity() {
         hzButton = ghostButton("Live Hz over other apps") { if (HzService.running) { HzService.stop(this); updateHzButton(false) } else startHzFlow() }
         c.add(hzButton, 10)
 
-        val bottom = row()
-        bottom.add(ghostButton("Exercises") { startActivity(Intent(this, ExercisesActivity::class.java)) }, weight = 1f)
-        val (rb, glyph) = recordButton(68) { if (analyzer?.isRunning == true) stopLive() else requestStart() }
-        recGlyph = glyph; setGlyph(glyph, false)
-        bottom.addView(rb, LinearLayout.LayoutParams(dp(68), dp(68)).apply { leftMargin = dp(16); rightMargin = dp(16) })
-        bottom.add(ghostButton("Today") { startActivity(Intent(this, ScoreActivity::class.java)) }, weight = 1f)
-        c.add(View(this), 0).let { (it.layoutParams as LinearLayout.LayoutParams).apply { height = 0; weight = 1f } }
-        c.add(bottom, 16)
 
         applyTarget()
         if (!settings.directionChosen) askDirection()
