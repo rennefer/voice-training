@@ -133,7 +133,7 @@ class VoiceActivity : BrassActivity() {
         c.add(meters, 12)
 
         // Live Hz: floating bubble + lock-screen notification while talking in other apps
-        hzButton = ghostButton("Live Hz over other apps") { if (HzService.running) { HzService.stop(this); updateHzButton(false) } else startHzFlow() }
+        hzButton = ghostButton("Live Hz over other apps") { if (HzService.running) { HzService.stop(this); updateHzButton(false) } else chooseHzMode() }
         c.add(hzButton, 10)
 
         val bottom = row()
@@ -197,11 +197,25 @@ class VoiceActivity : BrassActivity() {
         launchHz()
     }
 
+    private var hzGraph = false
+
+    /** Number bubble or live graph over other apps. */
+    private fun chooseHzMode() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Live Hz over other apps")
+            .setItems(arrayOf("Graph — your pitch over the last 8 seconds, with your target zone", "Bubble — just the number (smallest)")) { _, which ->
+                hzGraph = which == 0
+                getSharedPreferences("voice", MODE_PRIVATE).edit().putBoolean("hzGraph", hzGraph).apply()
+                startHzFlow()
+            }
+            .show()
+    }
+
     private fun launchHz() {
         if (analyzer?.isRunning == true) stopLive()
-        HzService.start(this)
+        HzService.start(this, hzGraph)
         updateHzButton(true)
-        Toast.makeText(this, if (HzService.canOverlay(this)) "Live Hz is on — long-press the bubble to stop" else "Live Hz is on — see the notification", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, if (HzService.canOverlay(this)) "Live Hz is on — long-press the ${if (hzGraph) "graph" else "bubble"} to stop" else "Live Hz is on — see the notification", Toast.LENGTH_LONG).show()
     }
 
     private fun updateHzButton(on: Boolean) { hzButton.text = if (on) "Stop live Hz" else "Live Hz over other apps" }
