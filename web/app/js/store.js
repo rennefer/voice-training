@@ -54,7 +54,7 @@ export async function sessions() {
   }
   return cache;
 }
-export async function saveSession(s) { const copy = Object.assign({}, s); delete copy.pcm; await put('sessions', s.id, copy); cache = null; }
+export async function saveSession(s) { const copy = Object.assign({}, s); delete copy.pcm; delete copy.audio; await put('sessions', s.id, copy); cache = null; }
 export async function deleteSession(id) { await del('sessions', id); await del('audio', id); cache = null; }
 export async function getSession(id) { return (await sessions()).find(s => s.id === id); }
 export const saveAudio = (id, blob) => put('audio', id, blob);

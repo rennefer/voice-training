@@ -197,6 +197,13 @@ export async function pdfReport(s, all, recording = null) {
       const voiceSec = compactLine(box, tr, r.traceSec, lo, hi, INK, 1, guideAt);
       txt('0:00', box.x, box.y + box.h + 9, 7, SOFT); txt(`${fmt(voiceSec)} voice`, box.x + box.w, box.y + box.h + 9, 7, SOFT, false, 'right');
     });
+    y += rowH;
   }
+  // link to the app, at the end of the report
+  need(30); y += 18;
+  rect(x0, y - 10, x1 - x0, 0.5, LINE);
+  txt('Made with Recorder — free voice training app for Android and iPhone:', x0, y + 4, 8.5, SOFT);
+  doc.setTextColor(...BRASS); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5);
+  doc.textWithLink('https://rennefer.github.io/voice-training/', x0 + 292, y + 4, { url: 'https://rennefer.github.io/voice-training/' });
   return new File([doc.output('blob')], name(), { type: 'application/pdf' });
 }

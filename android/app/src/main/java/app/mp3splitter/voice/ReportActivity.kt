@@ -1,5 +1,6 @@
 package app.mp3splitter.voice
 
+import android.content.Intent
 import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
@@ -186,6 +187,9 @@ class ReportActivity : BrassActivity() {
         c.add(np, 12)
 
         c.add(text("Measured with the phone microphone. Resonance and weight are estimates — compare sessions recorded the same way.", 11f, Brass.TEXT_SOFT), 12)
+        c.add(text("Recorder on GitHub: rennefer.github.io/voice-training/", 11f, Brass.BRASS_TEXT).apply {
+            setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://rennefer.github.io/voice-training/"))) }
+        }, 6)
 
         val b = row()
         b.add(ghostButton("PDF report", 52) { exportPdf() }, weight = 1f)

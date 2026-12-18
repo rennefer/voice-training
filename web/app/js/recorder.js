@@ -3,7 +3,11 @@ import { el, fmtTime, fmtTenths, icons, toast, confirmBox, share, mb, canvasView
 import { S, saveSettings, get, put, del } from './store.js';
 import { startMic, decodeFile, playSamples, encodeMp3, resample } from './audio.js';
 import { dial } from './views.js';
-import { topBar, onLeave } from './main.js';
+import { topBar, onLeave, go } from './main.js';
+import { VoiceAnalyzer, FRAME, HOP } from './engine.js';
+import { SessionBuilder } from './live.js';
+import { setPending } from './store.js';
+import { dirOf } from './exercises.js';
 
 const QUALITIES = [{ label: 'Small', kbps: 32, rate: 16000 }, { label: 'Voice', kbps: 64, rate: 22050 }, { label: 'Good', kbps: 96, rate: 44100 }, { label: 'Best', kbps: 128, rate: 44100 }];
 const SPLITS = [null, 5, 10, 25, -1];      // Whole · 5 · 10 · 25 · Custom (MB = 1,000,000 bytes)
@@ -75,6 +79,8 @@ export async function recordScreen(root) {
   const even = el('input', { type: 'checkbox', 'aria-label': 'Even out volume', onchange: () => saveSettings({ evenOut: even.checked }) }); even.checked = set.evenOut;
   const estimate = el('div.small.soft');
   const exportBtn = el('button.btn', { onclick: () => exporting ? (cancel = true) : doExport() }, 'Save MP3');
+  const reportBtn = el('button.ghost', { style: { minHeight: '52px' }, onclick: () => analysing ? (cancel = true) : voiceReport() }, 'Voice report from this recording');
+  let analysing = false;
   const prog = el('div.progress.hidden', el('div'));
   const results = el('div.list-gap');
   const shareAll = el('button.ghost.hidden', { onclick: () => share(parts, 'Recording') }, icons.share ? el('span', { html: icons.share, style: { display: 'inline-flex' } }) : null, 'Share all');
@@ -89,7 +95,7 @@ export async function recordScreen(root) {
     el('div.row', el('div.caps', { style: { width: '92px' } }, 'MB per part'), el('div.grow', sBar)),
     custom,
     el('div.row.panel', el('div.grow', 'Even out volume', el('div.tiny.soft', 'Lifts quiet speech, holds loud peaks down')), el('label.switch', even, el('span'))),
-    estimate, exportBtn, prog, results, shareAll);
+    estimate, exportBtn, prog, results, shareAll, reportBtn);
 
   const fileIn = el('input', { type: 'file', accept: 'audio/*,video/mp4,.m4a,.amr,.3gp,.aac,.wav,.mp3', class: 'hidden', onchange: openFile });
   const top = topBar(0, [
@@ -227,6 +233,34 @@ export async function recordScreen(root) {
       status.textContent = `${parts.length} ${parts.length === 1 ? 'file' : 'files'} ready — tap share to save to Files or send`;
     } catch (e) { status.textContent = e.message === 'Cancelled' ? 'Cancelled' : 'Export failed: ' + e.message; }
     finally { exporting = false; exportBtn.textContent = 'Save MP3'; setTimeout(() => prog.classList.add('hidden'), 600); }
+  }
+
+  /** Runs the voice analysis over the selection and opens the session report (e.g. a 40-minute appointment). */
+  async function voiceReport() {
+    if (exporting || analysing) return;
+    stopPlay();
+    const set = S(), rate = rec.rate, n = selEnd - selStart;
+    if (n < rate * 2) { toast('Select at least 2 seconds'); return; }
+    analysing = true; cancel = false;
+    const b = new SessionBuilder(set.target, set.tolerance, dirOf(set));
+    b.start = Math.round(rec.created + selStart / rate * 1000); b.rate = rate; b.frameSeconds = HOP / rate;
+    const an = new VoiceAnalyzer(rate), x = rec.samples;
+    try {
+      for (let off = selStart, k = 0; off + FRAME <= selEnd; off += HOP, k++) {
+        b.add(an.analyze(x, off));
+        if (k % 400 === 0) {
+          reportBtn.textContent = `Analysing… ${Math.round((off - selStart) / n * 100)} % · tap to cancel`;
+          await new Promise(r => setTimeout(r, 0));
+          if (cancel) throw new Error('cancelled');
+        }
+      }
+      const s = b.build();
+      if (!s.stats) { toast('Not enough voice in this recording for a report', 3500); return; }
+      s.recording = true;
+      s.audio = { samples: x.subarray(selStart, selEnd), rate };   // kept in memory for playback, saving and the email MP3
+      setPending(s); go('#/report');
+    } catch (e) { if (e.message !== 'cancelled') toast('Analysis failed: ' + e.message, 3500); }
+    finally { analysing = false; reportBtn.textContent = 'Voice report from this recording'; }
   }
 
   onLeave(() => { stopPlay(); if (mic) stopRec(); });

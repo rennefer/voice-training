@@ -55,7 +55,15 @@ object PdfReport {
                 if (col == 0 && y + rowH > H - 60f) newPage()
                 exerciseGraph(page.canvas, RectF(x0 + col * (gw + 18f), y, x0 + col * (gw + 18f) + gw, y + rowH - 8f), r, s)
             }
+            y += rowH
         }
+        // link to the app, at the end of the report
+        if (y + 30f > H - 62f) { doc.finishPage(page); pageNo++; page = doc.startPage(PdfDocument.PageInfo.Builder(W, H, pageNo).create()); y = 52f; footer(page.canvas) }
+        y += 18f
+        page.canvas.drawRect(48f, y - 10f, W - 48f, y - 9.5f, Paint().apply { color = LINE })
+        val lp1 = paint(8.5f, SOFT); val t1 = "Made with Recorder — free voice training app for Android and iPhone: "
+        page.canvas.drawText(t1, 48f, y + 4f, lp1)
+        page.canvas.drawText("https://rennefer.github.io/voice-training/", 48f + lp1.measureText(t1), y + 4f, paint(8.5f, BRASS, true))
         doc.finishPage(page)
         val name = "voice_report_" + SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date(s.id)) + ".pdf"
         val values = ContentValues().apply {

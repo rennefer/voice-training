@@ -61,7 +61,8 @@ export class SessionBuilder {
     const fs = this.frameSeconds;
     const stats = computeStats(this.frames, fs, this.target, this.tolerance);
     const per = Math.max(1, Math.floor(0.25 / fs));
-    const step = Math.max(per, Math.floor(this.frames.length / 1200) + 1);
+    // fine enough to cut silence out of the email recording; capped at ~12 000 points (50 min at 0.25 s)
+    const step = Math.max(per, Math.floor(this.frames.length / 12000) + 1);
     const trace = [];
     for (let i = 0; i < this.frames.length; i += step) {
       const ch = this.frames.slice(i, i + step);

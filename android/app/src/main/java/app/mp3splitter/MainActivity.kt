@@ -80,6 +80,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var progress: LinearProgressIndicator
     private lateinit var results: LinearLayout
     private lateinit var shareAll: TextView
+    private lateinit var voiceReportButton: TextView
+    private var reportJob: Job? = null
 
     private var player: Player? = null
     private var exportJob: Job? = null
@@ -151,6 +153,7 @@ class MainActivity : AppCompatActivity() {
         evenOut.setOnCheckedChangeListener { _, _ -> saveSettings() }
         exportButton.setOnClickListener { if (exportJob?.isActive == true) cancelFlag.set(true) else startExport() }
         shareAll.setOnClickListener { Saver.share(this, savedUris) }
+        voiceReportButton.setOnClickListener { if (reportJob?.isActive == true) cancelFlag.set(true) else voiceReport() }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -208,6 +211,7 @@ class MainActivity : AppCompatActivity() {
         progress = findViewById(R.id.exportProgress)
         results = findViewById(R.id.results)
         shareAll = findViewById(R.id.shareAll)
+        voiceReportButton = findViewById(R.id.voiceReportButton)
     }
 
     /** Record | Voice switch under the title row; Voice opens the voice analyser. */
@@ -246,6 +250,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.wavePanel).background = Brass.panel(16 * dp)
         findViewById<View>(R.id.evenRow).background = Brass.panel(16 * dp)
         exportButton.background = Brass.metal(16 * dp)
+        voiceReportButton.background = Brass.panel(16 * dp)
         setRecordGlyph(recording = false)
     }
 
@@ -405,7 +410,7 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
         else intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
 
-    private fun busy() = RecordService.recording.value || exportJob?.isActive == true || importJob?.isActive == true
+    private fun busy() = RecordService.recording.value || exportJob?.isActive == true || importJob?.isActive == true || reportJob?.isActive == true
 
     private fun confirmThenImport(uri: Uri) {
         if (busy()) { status("Finish the current recording or export first"); return }
@@ -567,6 +572,33 @@ class MainActivity : AppCompatActivity() {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 setExporting(false)
             }
+        }
+    }
+
+    /** Runs the voice analysis over the selected part of the recording and opens the session report. */
+    private fun voiceReport() {
+        if (busy()) return
+        val pcm = RecordService.pcmFile(this)
+        val start = waveform.selStart; val end = waveform.selEnd
+        if (end - start < IN_RATE * 2) { status("Select at least 2 seconds"); return }
+        cancelFlag.set(false)
+        setControlsEnabled(false); voiceReportButton.isEnabled = true
+        voiceReportButton.text = "Analysing… tap to cancel"
+        val recordedAt = pcm.lastModified() - (pcm.length() / 2 * 1000 / IN_RATE) + start * 1000 / IN_RATE
+        reportJob = lifecycleScope.launch {
+            val s = withContext(Dispatchers.Default) {
+                try {
+                    app.mp3splitter.voice.RecordingReport.analyze(this@MainActivity, pcm, start, end, recordedAt,
+                        { f -> runOnUiThread { voiceReportButton.text = "Analysing… ${(f * 100).toInt()} % · tap to cancel" } },
+                        { cancelFlag.get() })
+                } catch (e: Exception) { null }
+            }
+            voiceReportButton.text = "Voice report from this recording"
+            setControlsEnabled(true)
+            if (s != null) {
+                app.mp3splitter.voice.VoiceStore.pending = s
+                startActivity(Intent(this@MainActivity, app.mp3splitter.voice.ReportActivity::class.java))
+            } else if (!cancelFlag.get()) status("Not enough voice in this recording for a report")
         }
     }
 

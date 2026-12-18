@@ -345,6 +345,17 @@
                 android:textColor="@color/on_brass"
                 android:textSize="17sp" />
 
+            <TextView
+                android:id="@+id/voiceReportButton"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="10dp"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:text="Voice report from this recording"
+                android:textColor="@color/brass_text"
+                android:textSize="15sp" />
+
             <com.google.android.material.progressindicator.LinearProgressIndicator
                 android:id="@+id/exportProgress"
                 android:layout_width="match_parent"

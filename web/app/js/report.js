@@ -6,7 +6,7 @@ import { histogram, traceView, exerciseChart } from './views.js';
 import { highlights, voicedSegments } from './highlights.js';
 import { byId, sessionLabel, goalPct, DIRS, guide } from './exercises.js';
 import { Scoring } from './scoring.js';
-import { join, encodeMp3, playSamples, audioContext, pling, cutToSegments } from './audio.js';
+import { join, encodeMp3, playSamples, audioContext, pling, cutToSegments, resample } from './audio.js';
 import { go, onLeave } from './main.js';
 import { pdfReport } from './pdf.js';
 
@@ -85,6 +85,7 @@ export async function reportScreen(root, idStr) {
   notes.value = s.notes || '';
   root.append(el('div.panel.col', el('div.row', el('div.grow', { style: { fontWeight: 500, fontSize: '13px' } }, 'How did it feel?'), feelRow), el('div.small' + (prompt ? '.brass-text' : '.soft'), prompt || 'Notes'), notes));
   root.append(el('div.tiny.soft', 'Measured with the phone microphone. Resonance and weight are estimates — compare sessions recorded the same way.'));
+  root.append(el('div.tiny.soft', 'Recorder on GitHub: ', el('a', { href: 'https://rennefer.github.io/voice-training/', target: '_blank', rel: 'noopener' }, 'rennefer.github.io/voice-training/')));
 
   const saveBtn = el('button.btn.grow', { onclick: save }, saved ? 'Save changes' : 'Save session');
   const mailBtn = el('button.ghost', { style: { minHeight: '52px', width: '100%' }, onclick: mail }, 'Share for email · PDF + MP3');
@@ -98,7 +99,10 @@ export async function reportScreen(root, idStr) {
     await saveSession(s);
     if (!saved) {
       saved = true;
-      if (s.pcm) {
+      if (s.audio) {   // analysed from a recording: store a compact copy (22 kHz, 48 kbps ≈ 0.36 MB a minute)
+        saveBtn.textContent = 'Saving recording…';
+        try { await saveAudio(s.id, await encodeMp3(await resample(s.audio.samples.slice(), s.audio.rate, 22050), 22050, 48, (f) => { saveBtn.textContent = `Saving recording… ${Math.round(f * 100)} %`; })); } catch (_) {}
+      } else if (s.pcm) {
         saveBtn.textContent = 'Saving recording…';
         try {
           const n = s.pcm.reduce((a, c) => a + c.length, 0), f = new Float32Array(n); let o = 0;
@@ -148,15 +152,16 @@ async function playback(root, s, saved) {
   let samples = null, rate = 48000;
   const load = async () => {
     if (samples) return true;
+    if (s.audio) { samples = s.audio.samples; rate = s.audio.rate; return true; }
     if (s.pcm) { const n = s.pcm.reduce((a, c) => a + c.length, 0); samples = new Float32Array(n); let o = 0; for (const c of s.pcm) { for (let i = 0; i < c.length; i++) samples[o + i] = c[i] / 32768; o += c.length; } rate = s.rate; return true; }
     const blob = saved ? await getAudio(s.id) : null;
     if (!blob) return false;
     const buf = await audioContext().decodeAudioData(await blob.arrayBuffer());
     samples = buf.getChannelData(0); rate = buf.sampleRate; return true;
   };
-  const hasAudio = s.pcm || (saved && await getAudio(s.id));
+  const hasAudio = s.audio || s.pcm || (saved && await getAudio(s.id));
   if (!hasAudio) { panel.append(el('div.small.soft', 'No recording kept for this session.')); return; }
-  const total = s.pcm ? s.pcm.reduce((a, c) => a + c.length, 0) / s.rate : s.trace.length * s.traceSec;
+  const total = s.audio ? s.audio.samples.length / s.audio.rate : s.pcm ? s.pcm.reduce((a, c) => a + c.length, 0) / s.rate : s.trace.length * s.traceSec;
   let player = null, raf = 0, from = 0, gen = 0;
   const btn = el('button.round.metal', { style: { width: '48px', height: '48px' }, 'aria-label': 'Play recording', html: icons.play, onclick: () => player ? pause() : play(trace.st?.pos ?? from) });
   const trace = traceView(s.trace, s.traceSec, s.target, (t) => { from = t; update(t); if (player) play(t); });
@@ -180,6 +185,7 @@ async function playback(root, s, saved) {
 
 /** The session's audio as mono Float32: from memory (not saved yet) or the stored MP3. */
 async function sessionAudio(s, saved) {
+  if (s.audio) return { samples: s.audio.samples.slice(), rate: s.audio.rate };
   if (s.pcm) {
     const n = s.pcm.reduce((a, c) => a + c.length, 0), out = new Float32Array(n); let o = 0;
     for (const c of s.pcm) { for (let i = 0; i < c.length; i++) out[o + i] = c[i] / 32768; o += c.length; }

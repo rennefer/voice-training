@@ -18,8 +18,8 @@ import com.google.android.material.slider.Slider
 import kotlin.math.abs
 
 /** Collects frames for one session and turns them into a [Session]. */
-class SessionBuilder(val target: Float, val tolerance: Float, val pcm: java.io.File? = null, val goal: Goal = Goal.MTF) {
-    val start = System.currentTimeMillis()
+class SessionBuilder(val target: Float, val tolerance: Float, val pcm: java.io.File? = null, val goal: Goal = Goal.MTF,
+                     val start: Long = System.currentTimeMillis()) {
     val frames = ArrayList<VoiceFrame>()
     val results = mutableListOf<ExerciseResult>()
     var activeSeconds = 0f
@@ -41,9 +41,10 @@ class SessionBuilder(val target: Float, val tolerance: Float, val pcm: java.io.F
 
     fun build(routineSize: Int = 0): Session {
         val st = SessionStats.compute(frames, LiveAnalyzer.FRAME_SECONDS, target, tolerance)
-        // trace: one value per 0.25 s (median of voiced frames, 0 = silence), capped to ~1200 points
+        // trace: one value per 0.25 s (median of voiced frames, 0 = silence); fine enough to cut silence
+        // out of the email recording — capped to ~12 000 points (50 minutes at 0.25 s)
         val per = (0.25f / LiveAnalyzer.FRAME_SECONDS).toInt().coerceAtLeast(1)
-        val step = maxOf(per, frames.size / 1200 + 1)
+        val step = maxOf(per, frames.size / 12000 + 1)
         val trace = frames.chunked(step).map { ch ->
             val v = ch.filter { it.voiced }.map { it.f0 }.sorted()
             if (v.size * 2 < ch.size) 0f else v[v.size / 2]

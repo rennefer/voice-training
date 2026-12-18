@@ -169,7 +169,7 @@ export const goalPct = (stats, dir) => dir === 'ftm' ? stats.pctMale : stats.pct
 
 export function sessionLabel(s) {
   const ex = s.exercises || [];
-  if (!ex.length) return 'Live practice';
+  if (!ex.length) return s.recording ? 'From a recording' : 'Live practice';
   if (s.plan) return `${s.plan} · ${ex.length} exercise${ex.length === 1 ? '' : 's'}`;
   if (s.routineSize > 0 && ex.length >= s.routineSize) return `Routine · ${ex.length} exercises`;
   if (ex.length === 1) return byId(ex[0].id)?.name || 'Exercise';
