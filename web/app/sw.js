@@ -3,7 +3,7 @@ const VERSION = 'recorder-v1';
 const FILES = [
   './', 'index.html', 'app.css', 'manifest.webmanifest',
   'js/main.js', 'js/ui.js', 'js/store.js', 'js/audio.js', 'js/mp3worker.js', 'js/engine.js', 'js/live.js', 'js/views.js',
-  'js/exercises.js', 'js/scoring.js', 'js/voice.js', 'js/report.js', 'js/today.js', 'js/pdf.js', 'js/recorder.js',
+  'js/exercises.js', 'js/upgrade.js', 'js/highlights.js', 'js/scoring.js', 'js/voice.js', 'js/report.js', 'js/today.js', 'js/pdf.js', 'js/recorder.js',
   'vendor/lame.min.js', 'vendor/jspdf.umd.min.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];

@@ -3,6 +3,7 @@ package app.mp3splitter.voice
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 import java.io.File
 import java.util.Calendar
 
@@ -175,8 +176,37 @@ object VoiceStore {
         val list = dir(ctx).listFiles { f -> f.name.endsWith(".json") }?.mapNotNull {
             try { Session.from(JSONObject(it.readText())) } catch (e: Exception) { null }
         }?.sortedBy { it.id } ?: emptyList()
+        // older sessions: rebuild the per-exercise graphs once and save them
+        PlanStore.load(ctx)
+        for (sess in list) if (upgrade(sess)) try { File(dir(ctx), "${sess.id}.json").writeText(sess.toJson().toString()) } catch (_: Exception) {}
         cache = list
         return list
+    }
+
+    /**
+     * Older sessions have one pitch line for the whole session but none per exercise. The microphone only
+     * ran during the exercises that use it (not timer exercises), so the session line is those exercises
+     * one after another: cut it by each exercise's length. Returns true if the session changed.
+     */
+    private fun upgrade(s: Session): Boolean {
+        if (s.exercises.isEmpty() || s.trace.isEmpty() || s.exercises.all { it.trace != null }) return false
+        val mic = s.exercises.filter { Exercises.byId(it.id)?.kind != Kind.TIMER && it.seconds > 0f }
+        val total = s.trace.size * s.traceSec; val sum = mic.sumOf { it.seconds.toDouble() }.toFloat()
+        if (mic.isEmpty() || sum <= 0f) return false
+        val k = total / sum
+        var t = 0f
+        s.exercises = s.exercises.map { r ->
+            when {
+                r.trace != null -> r
+                r !in mic -> r.copy(trace = FloatArray(0), traceSec = s.traceSec)
+                else -> {
+                    val i0 = (t / s.traceSec).roundToInt().coerceIn(0, s.trace.size); t += r.seconds * k
+                    val i1 = (t / s.traceSec).roundToInt().coerceIn(i0, s.trace.size)
+                    r.copy(trace = s.trace.copyOfRange(i0, i1), traceSec = s.traceSec)
+                }
+            }
+        }.toMutableList()
+        return true
     }
 
     fun get(ctx: Context, id: Long) = all(ctx).firstOrNull { it.id == id }

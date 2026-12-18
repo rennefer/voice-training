@@ -46,7 +46,12 @@ export function saveSettings(patch) { Object.assign(settings, patch); put('kv', 
 
 let cache = null;
 export async function sessions() {
-  if (!cache) cache = (await all('sessions')).sort((a, b) => a.id - b.id);
+  if (!cache) {
+    cache = (await all('sessions')).sort((a, b) => a.id - b.id);
+    // older sessions: rebuild the per-exercise graphs once and save them
+    const { upgradeSession } = await import('./upgrade.js');
+    for (const s of cache) if (upgradeSession(s)) { const copy = Object.assign({}, s); delete copy.pcm; put('sessions', s.id, copy).catch(() => {}); }
+  }
   return cache;
 }
 export async function saveSession(s) { const copy = Object.assign({}, s); delete copy.pcm; await put('sessions', s.id, copy); cache = null; }
