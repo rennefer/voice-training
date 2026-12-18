@@ -60,7 +60,11 @@ jobs:
           VERSION_NAME: 1.0.${{ github.run_number }}
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon assembleRelease
+          set -o pipefail
+          # Kotlin errors ("e: file:///…/X.kt:12:5 message") become annotations, readable without logging in
+          ./gradlew --no-daemon assembleRelease 2>&1 | tee build.log || {
+            grep -E '^e: ' build.log | head -30 | sed -E 's#^e: (file://)?[^ ]*/(app/src/[^:]+):([0-9]+):([0-9]+) (.*)#::error file=android/\2,line=\3,col=\4::\5#' ;
+            grep -E '^e: ' build.log | head -30 | sed 's/^/::error::/' ; exit 1; }
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Recorder.apk"
 
       - uses: actions/upload-artifact@v4

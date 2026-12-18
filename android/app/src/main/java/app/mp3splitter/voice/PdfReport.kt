@@ -30,11 +30,16 @@ object PdfReport {
     private const val FEM = 0xFFF3EBD9.toInt()
     private const val MALE = 0xFFE4ECF4.toInt()
 
-    fun write(ctx: Context, s: Session): Uri {
+    fun write(ctx: Context, s: Session, recording: EmailExport.Recording? = null): Uri {
         val doc = PdfDocument()
         var pageNo = 1
         var page = doc.startPage(PdfDocument.PageInfo.Builder(W, H, pageNo).create())
-        var y = draw(ctx, page.canvas, s)
+        var y = draw(ctx, page.canvas, s, recording)
+        // notes (on a new page if they don't fit)
+        notesBlock(s)?.let { (bh, drawIt) ->
+            if (y + bh > H - 62f) { doc.finishPage(page); pageNo++; page = doc.startPage(PdfDocument.PageInfo.Builder(W, H, pageNo).create()); y = 52f; footer(page.canvas) }
+            drawIt(page.canvas, y); y += bh + 12f
+        }
         // one small graph per exercise, two per row, continuing on new pages
         if (s.exercises.isNotEmpty() && s.stats != null) {
             val x0 = 48f; val x1 = W - 48f
@@ -82,7 +87,7 @@ object PdfReport {
     }
 
     /** Draws page 1 and returns where the content ended. */
-    private fun draw(ctx: Context, c: Canvas, s: Session): Float {
+    private fun draw(ctx: Context, c: Canvas, s: Session, recording: EmailExport.Recording?): Float {
         val st = s.stats
         val all = VoiceStore.all(ctx)
         val g = s.goal
@@ -106,6 +111,26 @@ object PdfReport {
             footer(c)
             return y + 20f
         }
+        // highlights
+        run {
+            val recent = all.filter { it.id < s.id && it.id >= s.id - 7 * 86_400_000L && it.stats != null && it.goal == g }.mapNotNull { it.stats }
+            val lines = Highlights.of(s, prev, recent).toMutableList()
+            recording?.let { lines += Highlights.Line("Recording attached: ${it.name} — ${fmt(it.seconds)} of voice, silence removed (%.1f MB).".format(it.bytes / 1e6), false) }
+            val tp = paint(9.5f, INK)
+            val lays = lines.map { it to StaticLayout.Builder.obtain(it.text, 0, it.text.length, tp, (x1 - x0 - 34f).toInt()).setLineSpacing(1.5f, 1f).build() }
+            val bh = 28f + lays.sumOf { (it.second.height + 3).toDouble() }.toFloat()
+            c.drawRect(x0, y, x0 + 3f, y + bh, Paint().apply { color = RULE })
+            c.drawRect(x0 + 3f, y, x1, y + bh, Paint().apply { color = 0xFFFAF8F3.toInt() })
+            c.drawText("Highlights", x0 + 12f, y + 16f, paint(11f, INK, true))
+            var ty = y + 22f
+            for ((h, lay) in lays) {
+                c.drawText(if (h.good) "★" else "•", x0 + 13f, ty + 10f, paint(9.5f, if (h.good) BRASS else SOFT, true))
+                c.save(); c.translate(x0 + 24f, ty); lay.draw(c); c.restore()
+                ty += lay.height + 3f
+            }
+            y += bh + 14f
+        }
+
         // tiles
         val tw = (x1 - x0 - 30f) / 4f
         fun d(v: Float, p: Float?, unit: String) = p?.let { "%+.0f%s".format(v - it, unit) } ?: "first session"
@@ -127,10 +152,18 @@ object PdfReport {
 
         // charts
         val cw = (x1 - x0 - 18f) / 2f; val ch = 130f
-        c.drawText("Pitch over the session", x0, y, paint(11f, INK, true))
+        c.drawText("Your voice this session (silence cut out)", x0, y, paint(11f, INK, true))
         c.drawText("Median pitch, last sessions", x0 + cw + 18f, y, paint(11f, INK, true))
         y += 8f
-        traceChart(c, RectF(x0, y, x0 + cw, y + ch), s.trace, s.target)
+        run {
+            val r0 = RectF(x0, y, x0 + cw, y + ch)
+            val voiced = s.trace.filter { it > 0f }
+            val lo = ((voiced.minOrNull() ?: 120f).coerceAtMost(s.target) - 20f).coerceAtLeast(60f)
+            val hi = (voiced.maxOrNull() ?: 260f).coerceAtLeast(s.target) + 20f
+            bands(c, r0, lo, hi, s.target)
+            val sec = compactLine(c, r0, s.trace, s.traceSec, lo, hi, BRASS, 1.3f, null)
+            val lp = paint(7f, SOFT); val te = "${fmt(sec)} of voice"; c.drawText(te, r0.right - lp.measureText(te), r0.bottom + 9f, lp)
+        }
         val meds = all.filter { it.id <= s.id && it.stats != null && it.goal == g }.takeLast(14).map { it.stats!!.medianF0 }.let { if (s.id !in all.map { a -> a.id }) (it + st.medianF0).takeLast(14) else it }
         trendChart(c, RectF(x0 + cw + 18f, y, x1, y + ch), meds, s.target)
         y += ch + 22f
@@ -158,23 +191,50 @@ object PdfReport {
         tr("Breathiness (HNR)", "%.0f dB".format(st.hnr), prev?.let { "%.0f dB".format(it.hnr) } ?: "–", "")
         y += 22f
 
-        if (s.notes.isNotBlank() || s.feeling.isNotBlank() || s.notePrompt != null) {
-            val title = "Notes" + if (s.feeling.isNotBlank()) " · felt ${s.feeling}" else ""
-            val tp = paint(10f, INK)
-            val q = s.notePrompt?.let { StaticLayout.Builder.obtain(it, 0, it.length, paint(9.5f, BRASS).apply { textSkewX = -0.2f }, (x1 - x0 - 20f).toInt()).setLineSpacing(2f, 1f).build() }
-            val qh = q?.let { it.height + 8f } ?: 0f
-            val lay = StaticLayout.Builder.obtain(s.notes.ifBlank { "–" }, 0, s.notes.ifBlank { "–" }.length, tp, (x1 - x0 - 20f).toInt()).setLineSpacing(2f, 1f).build()
-            val bh = lay.height + qh + 30f
+        footer(c)
+        return y
+    }
+
+    /** The notes box: its height and a function that draws it at a given y; null when there are no notes. */
+    private fun notesBlock(s: Session): Pair<Float, (Canvas, Float) -> Unit>? {
+        if (s.notes.isBlank() && s.feeling.isBlank() && s.notePrompt == null) return null
+        val x0 = 48f; val x1 = W - 48f
+        val title = "Notes" + if (s.feeling.isNotBlank()) " · felt ${s.feeling}" else ""
+        val tp = paint(10f, INK)
+        val q = s.notePrompt?.let { StaticLayout.Builder.obtain(it, 0, it.length, paint(9.5f, BRASS).apply { textSkewX = -0.2f }, (x1 - x0 - 20f).toInt()).setLineSpacing(2f, 1f).build() }
+        val qh = q?.let { it.height + 8f } ?: 0f
+        val lay = StaticLayout.Builder.obtain(s.notes.ifBlank { "–" }, 0, s.notes.ifBlank { "–" }.length, tp, (x1 - x0 - 20f).toInt()).setLineSpacing(2f, 1f).build()
+        val bh = lay.height + qh + 30f
+        return bh to { c: Canvas, y: Float ->
             c.drawRect(x0, y, x0 + 3f, y + bh, Paint().apply { color = RULE })
             c.drawRect(x0 + 3f, y, x1, y + bh, Paint().apply { color = 0xFFFAF8F3.toInt() })
             c.drawText(title, x0 + 12f, y + 16f, paint(11f, INK, true))
             q?.let { c.save(); c.translate(x0 + 12f, y + 22f); it.draw(c); c.restore() }
             c.save(); c.translate(x0 + 12f, y + 22f + qh); lay.draw(c); c.restore()
-            y += bh + 12f
         }
+    }
 
-        footer(c)
-        return y
+    /** Pitch line with silence removed: voiced points side by side, a faint tick where a pause was cut. Returns voice seconds. */
+    private fun compactLine(c: Canvas, r: RectF, trace: FloatArray, traceSec: Float, lo: Float, hi: Float, color: Int, width: Float, guide: ((Float) -> Float?)?): Float {
+        val pts = Highlights.compact(trace, traceSec)
+        val n = (pts.size - 1).coerceAtLeast(1)
+        fun px(i: Int) = if (pts.size <= 1) r.centerX() else r.left + i * r.width() / n
+        fun py(f: Float) = r.bottom - (f - lo) / (hi - lo) * r.height()
+        val tick = Paint().apply { this.color = 0xFFCDD2D7.toInt() }
+        pts.forEachIndexed { i, p -> if (p.gap) { val x = (px(i - 1) + px(i)) / 2; c.drawRect(x - 0.25f, r.top, x + 0.25f, r.bottom, tick) } }
+        if (guide != null) {
+            val gp = Path(); var started = false
+            pts.forEachIndexed { i, p ->
+                val gz = guide(p.t)
+                if (gz == null || p.gap) started = false
+                if (gz != null) { if (!started) { gp.moveTo(px(i), py(gz)); started = true } else gp.lineTo(px(i), py(gz)) }
+            }
+            c.drawPath(gp, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; this.color = RULE; strokeWidth = 1.6f; pathEffect = android.graphics.DashPathEffect(floatArrayOf(1.5f, 2.5f), 0f) })
+        }
+        val path = Path()
+        pts.forEachIndexed { i, p -> if (i == 0 || p.gap) path.moveTo(px(i), py(p.f)) else path.lineTo(px(i), py(p.f)) }
+        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; this.color = color; strokeWidth = width; strokeJoin = Paint.Join.ROUND })
+        return pts.size * traceSec
     }
 
     private fun footer(c: Canvas) {
@@ -197,25 +257,15 @@ object PdfReport {
             val tp = paint(8.5f, SOFT); c.drawText(t, g.centerX() - tp.measureText(t) / 2, g.centerY() + 3f, tp)
             return
         }
-        val total = maxOf(r.traceSec, tr.size * r.traceSec)
         val guide: ((Float) -> Float?)? = if (ex != null && ex.roundSeconds > 0f) { t -> Exercises.guide(ex, t, s.target) } else null
         var lo = minOf(v.min(), s.target) - 20f; var hi = maxOf(v.max(), s.target) + 20f
-        if (guide != null) { var t = 0f; while (t <= total) { guide(t)?.let { lo = minOf(lo, it - 15f); hi = maxOf(hi, it + 15f) }; t += total / 40f } }
+        if (guide != null) for (p in Highlights.compact(tr, r.traceSec)) guide(p.t)?.let { lo = minOf(lo, it - 15f); hi = maxOf(hi, it + 15f) }
         lo = lo.coerceAtLeast(60f)
         bands(c, g, lo, hi, s.target)
-        fun px(t: Float) = g.left + t / total * g.width()
-        fun py(f: Float) = g.bottom - (f - lo) / (hi - lo) * g.height()
-        if (guide != null) {
-            val gp = Path(); var started = false; var t = 0f
-            while (t <= total) { val gz = guide(t); if (gz == null) started = false else if (!started) { gp.moveTo(px(t), py(gz)); started = true } else gp.lineTo(px(t), py(gz)); t += minOf(0.1f, total / 150f) }
-            c.drawPath(gp, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = RULE; strokeWidth = 1.6f; pathEffect = android.graphics.DashPathEffect(floatArrayOf(1.5f, 2.5f), 0f) })
-        }
-        val path = Path(); var pen = false
-        tr.forEachIndexed { i, f -> if (f <= 0f) pen = false else { val x = px((i + 0.5f) * r.traceSec); val y = py(f); if (!pen) { path.moveTo(x, y); pen = true } else path.lineTo(x, y) } }
-        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = INK; strokeWidth = 1f })
+        val sec = compactLine(c, g, tr, r.traceSec, lo, hi, INK, 1f, guide)
         val lp = paint(7f, SOFT)
         c.drawText("0:00", g.left, g.bottom + 9f, lp)
-        val te = fmt(total); c.drawText(te, g.right - lp.measureText(te), g.bottom + 9f, lp)
+        val te = "${fmt(sec)} voice"; c.drawText(te, g.right - lp.measureText(te), g.bottom + 9f, lp)
     }
 
     private fun block(c: Canvas, s: String, x: Float, y: Float, w: Float, tp: TextPaint): Float {
@@ -234,23 +284,6 @@ object PdfReport {
         while (v < hi) { c.drawText(v.toInt().toString(), r.left - 2f - lp.measureText(v.toInt().toString()), y(v) + 3f, lp); c.drawRect(r.left, y(v), r.right, y(v) + 0.4f, Paint().apply { color = 0x22000000 }); v += 20f }
         if (target in lo..hi) c.drawRect(r.left, y(target) - 0.6f, r.right, y(target) + 0.6f, Paint().apply { color = RULE })
         c.drawText("female", r.right - 30f, y(Ranges.FEMALE_HI) + 9f, paint(7.5f, BRASS))
-    }
-
-    private fun traceChart(c: Canvas, r: RectF, trace: FloatArray, target: Float) {
-        val voiced = trace.filter { it > 0 }
-        val lo = ((voiced.minOrNull() ?: 120f).coerceAtMost(target) - 20f).coerceAtLeast(60f)
-        val hi = (voiced.maxOrNull() ?: 260f).coerceAtLeast(target) + 20f
-        bands(c, r, lo, hi, target)
-        if (trace.isEmpty()) return
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = BRASS; strokeWidth = 1.3f }
-        val path = Path(); var pen = false
-        trace.forEachIndexed { i, f ->
-            val x = r.left + i * r.width() / (trace.size - 1).coerceAtLeast(1)
-            if (f <= 0f) { pen = false; return@forEachIndexed }
-            val y = r.bottom - (f - lo) / (hi - lo) * r.height()
-            if (!pen) { path.moveTo(x, y); pen = true } else path.lineTo(x, y)
-        }
-        c.drawPath(path, p)
     }
 
     private fun trendChart(c: Canvas, r: RectF, meds: List<Float>, target: Float) {

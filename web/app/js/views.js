@@ -1,6 +1,7 @@
 // Canvas charts and meters — ports of VoiceViews.kt.
 import { el, canvasView, drawDial, metalGradient } from './ui.js';
 import { Ranges, Scores, HIST_LO } from './engine.js';
+import { compactTrace } from './highlights.js';
 
 const FEMALE_FILL = 'rgba(200,169,108,0.13)', MALE_FILL = 'rgba(120,160,200,0.13)';
 const MALE_TEXT = '#9DB7D0', BRASS_LIGHT = '#EFE1BB', BRASS_MID = '#C8A96C', BRASS_DARK = '#9C7B43', SOFT = '#8FA1B0';
@@ -274,30 +275,39 @@ export function dial(size, inner) {
   return wrap;
 }
 
-/** Small pitch graph for one exercise: bands, target zone, the exercise's guide line (if any) and your pitch. */
+/**
+ * Small pitch graph with the silence cut out: only voiced points, side by side, with a faint tick
+ * where a pause was removed. The time axis is voice time. guideAt(t) uses the original time, so
+ * guided exercises still show their dashed guide in the right place.
+ */
 export function exerciseChart(trace, traceSec, target, tolerance, guideAt = null, height = 120) {
-  const total = Math.max(traceSec, trace.length * traceSec);
-  const v = trace.filter(f => f > 0);
+  const pts = compactTrace(trace, traceSec);
+  const total = Math.max(traceSec, pts.length * traceSec);
+  const v = pts.map(p => p.f);
   let lo = Math.min(v.length ? Math.min(...v) : target, target) - 20, hi = Math.max(v.length ? Math.max(...v) : target, target) + 20;
-  if (guideAt) for (let t = 0; t <= total; t += total / 60) { const gz = guideAt(t); if (gz != null) { lo = Math.min(lo, gz - 15); hi = Math.max(hi, gz + 15); } }
+  if (guideAt) for (const p of pts) { const gz = guideAt(p.t); if (gz != null) { lo = Math.min(lo, gz - 15); hi = Math.max(hi, gz + 15); } }
   lo = Math.max(60, Math.floor(lo / 10) * 10); hi = Math.ceil(hi / 10) * 10; if (hi - lo < 60) hi = lo + 60;
   const gx = 30;
   return canvasView(height, (g, w, h) => {
-    const y = (f) => 4 + (1 - (f - lo) / (hi - lo)) * (h - 18), x = (t) => gx + t / total * (w - gx - 4), cl = (q) => Math.max(0, Math.min(h - 14, q));
+    const y = (f) => 4 + (1 - (f - lo) / (hi - lo)) * (h - 18), cl = (q) => Math.max(0, Math.min(h - 14, q));
+    const x = (i) => gx + (pts.length <= 1 ? 0.5 : i / (pts.length - 1)) * (w - gx - 6);
     g.fillStyle = FEMALE_FILL; g.fillRect(gx, cl(y(Ranges.FEMALE_HI)), w - gx, cl(y(Ranges.FEMALE_LO)) - cl(y(Ranges.FEMALE_HI)));
     g.fillStyle = MALE_FILL; g.fillRect(gx, cl(y(Ranges.MALE_HI)), w - gx, cl(y(Ranges.MALE_LO)) - cl(y(Ranges.MALE_HI)));
     g.fillStyle = 'rgba(239,225,187,0.14)'; g.fillRect(gx, y(target + tolerance), w - gx, y(target - tolerance) - y(target + tolerance));
     g.font = MONO; g.textAlign = 'left';
     const step = hi - lo > 120 ? 40 : 20;
     for (let f = Math.ceil(lo / step) * step; f <= hi; f += step) { g.fillStyle = 'rgba(255,255,255,0.07)'; g.fillRect(gx, y(f), w - gx, 1); g.fillStyle = SOFT; g.fillText(String(f), 0, y(f) + 3.5); }
-    g.textAlign = 'right'; g.fillStyle = SOFT; g.fillText(fmtClock(total), w - 12, h - 3); g.textAlign = 'left'; g.fillText('0:00', gx + 4, h - 3);
+    g.textAlign = 'right'; g.fillStyle = SOFT; g.fillText(`${fmtClock(total)} voice`, w - 12, h - 3); g.textAlign = 'left'; g.fillText('0:00', gx + 4, h - 3);
+    // where silence was cut
+    g.fillStyle = 'rgba(255,255,255,0.13)';
+    pts.forEach((p, i) => { if (p.gap) g.fillRect((x(i - 1) + x(i)) / 2 - 0.5, 4, 1, h - 18); });
     if (guideAt) {
       g.strokeStyle = 'rgba(214,187,133,0.7)'; g.lineWidth = 5; g.lineCap = 'round'; g.setLineDash([1.5, 6]); g.beginPath(); let s0 = false;
-      for (let t = 0; t <= total; t += Math.min(0.1, total / 200)) { const gz = guideAt(t); if (gz == null) { s0 = false; continue; } if (!s0) { g.moveTo(x(t), y(gz)); s0 = true; } else g.lineTo(x(t), y(gz)); }
+      pts.forEach((p, i) => { const gz = guideAt(p.t); if (gz == null || p.gap) s0 = false; if (gz == null) return; if (!s0) { g.moveTo(x(i), y(gz)); s0 = true; } else g.lineTo(x(i), y(gz)); });
       g.stroke(); g.setLineDash([]);
     }
-    g.strokeStyle = BRASS_LIGHT; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath(); let pen = false;
-    trace.forEach((f, i) => { if (f <= 0) { pen = false; return; } const px = x((i + 0.5) * traceSec), py = y(f); if (!pen) { g.moveTo(px, py); pen = true; } else g.lineTo(px, py); });
+    g.strokeStyle = BRASS_LIGHT; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath();
+    pts.forEach((p, i) => { if (i === 0 || p.gap) g.moveTo(x(i), y(p.f)); else g.lineTo(x(i), y(p.f)); });
     g.stroke();
   }, 'chart');
 }

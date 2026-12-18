@@ -1,7 +1,7 @@
 // Record tab: record from the mic (no limit), loudness dial, trim, even out volume, MP3 split into parts.
 import { el, fmtTime, fmtTenths, icons, toast, confirmBox, share, mb, canvasView } from './ui.js';
 import { S, saveSettings, get, put, del } from './store.js';
-import { startMic, decodeFile, playSamples, encodeMp3 } from './audio.js';
+import { startMic, decodeFile, playSamples, encodeMp3, resample } from './audio.js';
 import { dial } from './views.js';
 import { topBar, onLeave } from './main.js';
 
@@ -32,16 +32,6 @@ export function compress(x, rate, { thresholdDb = -26, ratio = 3, attackMs = 5, 
     y[i] = v;
   }
   return y;
-}
-
-async function resample(x, from, to) {
-  if (from === to) return x;
-  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-  const len = Math.max(1, Math.round(x.length * to / from));
-  const oc = new OAC(1, len, to);
-  const b = oc.createBuffer(1, x.length, from); b.getChannelData(0).set(x);
-  const src = oc.createBufferSource(); src.buffer = b; src.connect(oc.destination); src.start();
-  return (await oc.startRendering()).getChannelData(0);
 }
 
 // ---------------------------------------------------------------- recording kept across reloads

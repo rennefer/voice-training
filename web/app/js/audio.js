@@ -104,6 +104,17 @@ export function encodeMp3(samples, rate, kbps, onProgress) {
   });
 }
 
+/** Resamples mono Float32 with the browser's own (good quality) resampler. */
+export async function resample(x, from, to) {
+  if (from === to) return x;
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const len = Math.max(1, Math.round(x.length * to / from));
+  const oc = new OAC(1, len, to);
+  const b = oc.createBuffer(1, x.length, from); b.getChannelData(0).set(x);
+  const src = oc.createBufferSource(); src.buffer = b; src.connect(oc.destination); src.start();
+  return (await oc.startRendering()).getChannelData(0);
+}
+
 /** A soft two-note bell (E6 then B6). */
 export function pling() {
   const ac = audioContext();
@@ -117,4 +128,22 @@ export function pling() {
       o.connect(g); g.connect(ac.destination); o.start(t + d); o.stop(t + d + decay + 0.05);
     }
   });
+}
+
+/**
+ * Keeps only the given [start, end] stretches (seconds) of a recording, joined with short fades so
+ * the cuts don't click, and returns them at `outRate`. Also returns where each stretch starts in the result.
+ */
+export async function cutToSegments(samples, rate, segs, outRate = 22050) {
+  const fade = Math.floor(rate * 0.015), parts = [], starts = []; let n = 0;
+  for (const [a, b] of segs) {
+    const i0 = Math.max(0, Math.floor(a * rate)), i1 = Math.min(samples.length, Math.floor(b * rate));
+    if (i1 - i0 < rate * 0.1) continue;
+    const p = samples.slice(i0, i1);
+    for (let k = 0; k < fade && k < p.length; k++) { const g = k / fade; p[k] *= g; p[p.length - 1 - k] *= g; }
+    starts.push({ at: a, out: n / rate }); parts.push(p); n += p.length;
+  }
+  const joined = new Float32Array(n); let o = 0;
+  for (const p of parts) { joined.set(p, o); o += p.length; }
+  return { samples: await resample(joined, rate, outRate), rate: outRate, starts };
 }

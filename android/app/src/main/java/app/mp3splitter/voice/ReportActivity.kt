@@ -67,6 +67,33 @@ class ReportActivity : BrassActivity() {
         val when_ = SimpleDateFormat("EEE d MMM · HH:mm", Locale.getDefault()).format(Date(s.id))
         c.add(text("$when_ · ${s.label} · ${fmtTime(s.seconds)} · ${s.goal.short}", 12f, Brass.TEXT_SOFT).apply { setPadding(dp(54), 0, 0, 0) }, 2)
 
+        // highlights + the whole session's pitch with the silence cut out
+        if (st != null) {
+            val g0 = s.goal
+            val all = VoiceStore.all(this)
+            val prev0 = all.lastOrNull { it.id < s.id && it.stats != null && it.goal == g0 }?.stats
+            val recent = all.filter { it.id < s.id && it.id >= s.id - 7 * 86_400_000L && it.stats != null && it.goal == g0 }.mapNotNull { it.stats }
+            val hp = panel(col(), 14, 12)
+            hp.add(caps("Highlights"))
+            for (h in Highlights.of(s, prev0, recent)) {
+                val hr = row().apply { gravity = Gravity.TOP }
+                hr.add(text(if (h.good) "★" else "•", 14f, if (h.good) 0xFFEFE1BB.toInt() else Brass.TEXT_SOFT), w = dp(20))
+                hr.add(text(h.text, 14f, Brass.TEXT).apply { setLineSpacing(0f, 1.15f) }, weight = 1f)
+                hp.add(hr, 7)
+            }
+            c.add(hp, 12)
+            if (s.trace.any { it > 0f }) {
+                val vp = panel(col(), 14, 12)
+                val vh = row()
+                vh.add(text("Your voice this session", 13f, Brass.TEXT, "medium"), weight = 1f)
+                vh.add(text("silence cut out", 12f, Brass.TEXT_SOFT), w = LinearLayout.LayoutParams.WRAP_CONTENT)
+                vp.add(vh)
+                vp.addView(ExerciseChartView(this, s.trace, s.traceSec, s.target, s.tolerance, null).apply { background = Brass.panel(14 * d) },
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(150)).apply { topMargin = dp(8) })
+                c.add(vp, 10)
+            }
+        }
+
         buildPlayback(c)
 
         if (st == null) {
@@ -165,6 +192,8 @@ class ReportActivity : BrassActivity() {
         saveBtn = brassButton(if (saved) "Save changes" else "Save session") { save() }
         b.add(saveBtn, 10, weight = 1f)
         c.add(b, 14)
+        mailBtn = ghostButton("Share for email · PDF + MP3", 52) { shareForEmail() }
+        c.add(mailBtn, 10)
         if (saved) c.add(ghostButton("Delete session") { confirmDelete() }, 10)
     }
 
@@ -317,6 +346,34 @@ class ReportActivity : BrassActivity() {
                 PdfReport.share(this@ReportActivity, uri)
             } catch (e: Exception) {
                 Toast.makeText(this@ReportActivity, "Could not make the PDF: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private lateinit var mailBtn: TextView
+
+    /** PDF + an MP3 of the session with the silence cut out, shared together (Gmail, Outlook …). */
+    private fun shareForEmail() {
+        session.notes = notes.text.toString().trim()
+        mailBtn.isEnabled = false; mailBtn.text = "Making the recording…"
+        lifecycleScope.launch {
+            try {
+                val raw = session.pcmPath?.let { File(it) }?.takeIf { !saved || !VoiceStore.audioFile(this@ReportActivity, session.id).exists() }
+                val rec = withContext(Dispatchers.IO) {
+                    try {
+                        EmailExport.buildMp3(this@ReportActivity, session, raw) { f ->
+                            runOnUiThread { mailBtn.text = "Making the recording… ${(f * 100).toInt()} %" }
+                        }
+                    } catch (e: Exception) { null }
+                }
+                mailBtn.text = "Making the PDF…"
+                val pdf = withContext(Dispatchers.IO) { PdfReport.write(this@ReportActivity, session, rec?.second) }
+                EmailExport.share(this@ReportActivity, pdf, rec?.first)
+                if (rec == null) Toast.makeText(this@ReportActivity, "No recording kept for this session — sharing the PDF only", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(this@ReportActivity, "Could not make the files: ${e.message}", Toast.LENGTH_LONG).show()
+            } finally {
+                mailBtn.isEnabled = true; mailBtn.text = "Share for email · PDF + MP3"
             }
         }
     }

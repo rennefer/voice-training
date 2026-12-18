@@ -1,6 +1,7 @@
 // A4 PDF of one session with jsPDF (same layout as PdfReport.kt). Units: pt.
 import { Scores, Ranges } from './engine.js';
 import { byId, sessionLabel, goalPct, DIRS, guide } from './exercises.js';
+import { highlights, compactTrace } from './highlights.js';
 
 let loaded = null;
 function loadJsPdf() {
@@ -16,7 +17,7 @@ function loadJsPdf() {
 const clean = (t) => t.replace(/≈/g, '~').replace(/→/g, '->').replace(/\u2009/g, ' ');
 const INK = [22, 32, 43], SOFT = [74, 88, 102], BRASS = [122, 92, 46], RULE = [184, 153, 95], LINE = [227, 230, 234], FEM = [243, 235, 217], MALE = [228, 236, 244];
 
-export async function pdfReport(s, all) {
+export async function pdfReport(s, all, recording = null) {
   await loadJsPdf();
   const doc = new window.jspdf.jsPDF({ unit: 'pt', format: 'a4' });
   const W = 595, H = 842, x0 = 48, x1 = W - 48;
@@ -28,6 +29,13 @@ export async function pdfReport(s, all) {
   const two = (n) => String(n).padStart(2, '0');
   const fmt = (sec) => `${Math.floor(sec / 60)}:${two(Math.floor(sec % 60))}`;
   let y = 52;
+  const footer = () => {
+    rect(x0, H - 50, x1 - x0, 0.5, LINE);
+    txt('Measured with the phone microphone. Resonance and vocal weight are estimates; compare sessions recorded the same way (same room, same distance).', x0, H - 36, 7, SOFT);
+  };
+  footer();
+  /** Starts a new page when the next `h` points don't fit. */
+  const need = (h) => { if (y + h > H - 62) { doc.addPage(); y = 52; footer(); } };
 
   txt(`RECORDER · VOICE TRAINING · ${D.label.toUpperCase()}`, x0, y, 8, BRASS, true);
   txt('Session report', x0, y + 26, 20, INK, true);
@@ -38,6 +46,25 @@ export async function pdfReport(s, all) {
 
   const name = () => { const d = new Date(s.id); return `voice_report_${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}_${two(d.getHours())}${two(d.getMinutes())}.pdf`; };
   if (!st) { txt('Not enough voice was measured for a full analysis.', x0, y + 14, 11, SOFT); return new File([doc.output('blob')], name(), { type: 'application/pdf' }); }
+
+  { // highlights
+    const weekAgo = s.id - 7 * 864e5;
+    const recent = all.filter(a => a.id < s.id && a.id >= weekAgo && a.stats && (a.dir || 'mtf') === dir).map(a => a.stats);
+    const hl = highlights(s, prev, recent);
+    if (recording) hl.push({ text: `Recording attached: ${recording.name} — ${fmt(recording.seconds)} of voice, silence removed (${(recording.size / 1e6).toFixed(1)} MB).`, good: false });
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+    const wrapped = hl.map(h => ({ h, lines: doc.splitTextToSize(clean(h.text), x1 - x0 - 30) }));
+    const bh = 26 + wrapped.reduce((a, w) => a + w.lines.length * 12 + 3, 0);
+    rect(x0, y, 3, bh, RULE); rect(x0 + 3, y, x1 - x0 - 3, bh, [250, 248, 243]);
+    txt('Highlights', x0 + 12, y + 16, 10.5, INK, true);
+    let ty = y + 31;
+    for (const w of wrapped) {
+      txt(w.h.good ? '*' : '-', x0 + 14, ty, 9.5, w.h.good ? BRASS : SOFT, true);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(...INK); doc.text(w.lines, x0 + 24, ty);
+      ty += w.lines.length * 12 + 3;
+    }
+    y += bh + 14;
+  }
 
   const d = (v, p, unit) => p == null ? 'first session' : `${v - p >= 0 ? '+' : ''}${(v - p).toFixed(0)}${unit}`;
   const tiles = [
@@ -56,7 +83,7 @@ export async function pdfReport(s, all) {
   y += 74;
 
   const cw = (x1 - x0 - 18) / 2, ch = 130;
-  txt('Pitch over the session', x0, y, 10.5, INK, true);
+  txt('Your voice this session (silence cut out)', x0, y, 10.5, INK, true);
   txt('Median pitch, last sessions', x0 + cw + 18, y, 10.5, INK, true);
   y += 8;
   const bands = (r, lo, hi, target) => {
@@ -72,12 +99,25 @@ export async function pdfReport(s, all) {
     let prevPt = null;
     for (const p of pts) { if (p && prevPt) doc.line(prevPt[0], prevPt[1], p[0], p[1]); prevPt = p; }
   };
+  // pitch line with silence removed: points side by side, pen lifted (and a faint tick) where a pause was cut
+  const compactLine = (r, trace, traceSec, lo, hi, color, width, guideAt = null) => {
+    const pts = compactTrace(trace, traceSec), n = Math.max(1, pts.length - 1);
+    const px = (i) => r.x + (pts.length <= 1 ? r.w / 2 : i * r.w / n), py = (f) => r.y + r.h - (f - lo) / (hi - lo) * r.h;
+    pts.forEach((p, i) => { if (p.gap) rect((px(i - 1) + px(i)) / 2 - 0.25, r.y, 0.5, r.h, [205, 210, 215]); });
+    if (guideAt) {
+      doc.setLineDashPattern([1.5, 2.5], 0);
+      line(pts.flatMap((p, i) => { const gz = guideAt(p.t); const q = gz == null ? null : [px(i), py(gz)]; return p.gap ? [null, q] : [q]; }), RULE, 1.6);
+      doc.setLineDashPattern([], 0);
+    }
+    line(pts.flatMap((p, i) => p.gap ? [null, [px(i), py(p.f)]] : [[px(i), py(p.f)]]), color, width);
+    return pts.length * traceSec;
+  };
   { // trace
     const r = { x: x0, y, w: cw, h: ch }, v = s.trace.filter(f => f > 0);
     const lo = Math.max(60, Math.min(v.length ? Math.min(...v) : 120, s.target) - 20), hi = Math.max(v.length ? Math.max(...v) : 260, s.target) + 20;
     bands(r, lo, hi, s.target);
-    const n = Math.max(1, s.trace.length - 1);
-    line(s.trace.map((f, i) => f > 0 ? [r.x + i * r.w / n, r.y + r.h - (f - lo) / (hi - lo) * r.h] : null), BRASS, 1.2);
+    const voiceSec = compactLine(r, s.trace, s.traceSec, lo, hi, BRASS, 1.2);
+    txt(`${fmt(voiceSec)} of voice`, r.x + r.w, r.y + r.h + 9, 7, SOFT, false, 'right');
   }
   { // trend
     const r = { x: x0 + cw + 18, y, w: cw, h: ch };
@@ -91,6 +131,7 @@ export async function pdfReport(s, all) {
   }
   y += ch + 22;
 
+  need(17 * 12 + 10);
   txt('Measurements', x0, y, 10.5, INK, true); y += 6;
   const cols = [x0, x0 + 190, x0 + 320, x0 + 430];
   const tr = (a, b, c, e, head = false) => {
@@ -118,6 +159,7 @@ export async function pdfReport(s, all) {
     const q = s.notePrompt ? doc.splitTextToSize(clean(s.notePrompt), x1 - x0 - 20) : [];
     const lines = doc.splitTextToSize(clean((s.notes || '').trim() || '–'), x1 - x0 - 20);
     const bh = lines.length * 13 + q.length * 12 + (q.length ? 8 : 0) + 30;
+    need(bh);
     rect(x0, y, 3, bh, RULE); rect(x0 + 3, y, x1 - x0 - 3, bh, [250, 248, 243]);
     txt('Notes' + (s.feeling ? ` · felt ${s.feeling}` : ''), x0 + 12, y + 16, 10.5, INK, true);
     let ty = y + 32;
@@ -125,12 +167,6 @@ export async function pdfReport(s, all) {
     doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(...INK); doc.text(lines, x0 + 12, ty);
     y += bh;
   }
-  const footer = () => {
-    rect(x0, H - 50, x1 - x0, 0.5, LINE);
-    txt('Measured with the phone microphone. Resonance and vocal weight are estimates; compare sessions recorded the same way (same room, same distance).', x0, H - 36, 7, SOFT);
-  };
-  footer();
-
   // one small graph per exercise, two per row, continuing on new pages
   if (s.exercises.length) {
     y += 22;
@@ -153,18 +189,13 @@ export async function pdfReport(s, all) {
         return;
       }
       const guideAt = ex && ex.roundSeconds > 0 ? (t) => guide(ex, t, s.target) : null;
-      const total = Math.max(r.traceSec, tr.length * r.traceSec);
+      const cp = compactTrace(tr, r.traceSec);
       let lo = Math.min(Math.min(...v), s.target) - 20, hi = Math.max(Math.max(...v), s.target) + 20;
-      if (guideAt) for (let t = 0; t <= total; t += total / 40) { const gz = guideAt(t); if (gz != null) { lo = Math.min(lo, gz - 15); hi = Math.max(hi, gz + 15); } }
+      if (guideAt) for (const p of cp) { const gz = guideAt(p.t); if (gz != null) { lo = Math.min(lo, gz - 15); hi = Math.max(hi, gz + 15); } }
       lo = Math.max(60, lo);
       bands(box, lo, hi, s.target);
-      const px = (t) => box.x + t / total * box.w, py = (f) => box.y + box.h - (f - lo) / (hi - lo) * box.h;
-      if (guideAt) {
-        const pts = []; for (let t = 0; t <= total; t += Math.min(0.1, total / 150)) { const gz = guideAt(t); pts.push(gz == null ? null : [px(t), py(gz)]); }
-        doc.setLineDashPattern([1.5, 2.5], 0); line(pts, RULE, 1.6); doc.setLineDashPattern([], 0);
-      }
-      line(tr.map((f, k) => f > 0 ? [px((k + 0.5) * r.traceSec), py(f)] : null), INK, 1);
-      txt('0:00', box.x, box.y + box.h + 9, 7, SOFT); txt(fmt(total), box.x + box.w, box.y + box.h + 9, 7, SOFT, false, 'right');
+      const voiceSec = compactLine(box, tr, r.traceSec, lo, hi, INK, 1, guideAt);
+      txt('0:00', box.x, box.y + box.h + 9, 7, SOFT); txt(`${fmt(voiceSec)} voice`, box.x + box.w, box.y + box.h + 9, 7, SOFT, false, 'right');
     });
   }
   return new File([doc.output('blob')], name(), { type: 'application/pdf' });

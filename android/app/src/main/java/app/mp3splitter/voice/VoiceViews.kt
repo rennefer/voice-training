@@ -447,20 +447,24 @@ class ScoreDialView(ctx: Context) : View(ctx) {
     }
 }
 
-/** Small pitch graph for one exercise: bands, target zone, the exercise's guide line (if any) and your pitch. */
-class ExerciseChartView(ctx: Context, private val trace: FloatArray, private val traceSec: Float,
+/**
+ * Small pitch graph with the silence cut out: only voiced points, side by side, with a faint tick
+ * where a pause was removed. Time axis = voice time. [guide] takes the original time.
+ */
+class ExerciseChartView(ctx: Context, trace: FloatArray, traceSec: Float,
                         private val target: Float, private val tolerance: Float, private val guide: ((Float) -> Float?)?) : View(ctx) {
-    private val total = maxOf(traceSec, trace.size * traceSec)
+    private val pts = Highlights.compact(trace, traceSec)
+    private val total = maxOf(traceSec, pts.size * traceSec)
     private var lo: Float; private var hi: Float
     init {
-        val v = trace.filter { it > 0f }
-        var l = minOf(v.minOrNull() ?: target, target) - 20f; var h = maxOf(v.maxOrNull() ?: target, target) + 20f
-        if (guide != null) { var t = 0f; while (t <= total) { guide.invoke(t)?.let { l = minOf(l, it - 15f); h = maxOf(h, it + 15f) }; t += total / 60f } }
+        var l = minOf(pts.minOfOrNull { it.f } ?: target, target) - 20f; var h = maxOf(pts.maxOfOrNull { it.f } ?: target, target) + 20f
+        if (guide != null) for (p in pts) guide.invoke(p.t)?.let { l = minOf(l, it - 15f); h = maxOf(h, it + 15f) }
         lo = maxOf(60f, (l / 10f).toInt() * 10f); hi = kotlin.math.ceil(h / 10f) * 10f
         if (hi - lo < 60f) hi = lo + 60f
     }
     private val fill = Paint()
     private val grid = Paint().apply { color = 0x12FFFFFF }
+    private val tick = Paint().apply { color = 0x21FFFFFF }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE; textSize = dp(9.5f); color = Brass.TEXT_SOFT }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(2f); color = BRASS_LIGHT; strokeJoin = Paint.Join.ROUND }
     private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(5f); color = 0xB3D6BB85.toInt(); strokeCap = Paint.Cap.ROUND; pathEffect = DashPathEffect(floatArrayOf(dp(1.5f), dp(6f)), 0f) }
@@ -468,7 +472,7 @@ class ExerciseChartView(ctx: Context, private val trace: FloatArray, private val
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat(); val gx = dp(30f); val bottom = h - dp(14f)
         fun y(f: Float) = dp(4f) + (1 - (f - lo) / (hi - lo)) * (bottom - dp(4f))
-        fun x(t: Float) = gx + t / total * (w - gx - dp(4f))
+        fun x(i: Int) = gx + (if (pts.size <= 1) 0.5f else i.toFloat() / (pts.size - 1)) * (w - gx - dp(6f))
         fill.color = FEMALE_FILL; c.drawRect(gx, y(Ranges.FEMALE_HI).coerceIn(0f, bottom), w, y(Ranges.FEMALE_LO).coerceIn(0f, bottom), fill)
         fill.color = MALE_FILL; c.drawRect(gx, y(Ranges.MALE_HI).coerceIn(0f, bottom), w, y(Ranges.MALE_LO).coerceIn(0f, bottom), fill)
         fill.color = 0x24EFE1BB; c.drawRect(gx, y(target + tolerance), w, y(target - tolerance), fill)
@@ -477,21 +481,24 @@ class ExerciseChartView(ctx: Context, private val trace: FloatArray, private val
         label.textAlign = Paint.Align.LEFT
         while (f <= hi) { c.drawRect(gx, y(f), w, y(f) + 1f, grid); c.drawText(f.toInt().toString(), 0f, y(f) + dp(3.5f), label); f += step }
         c.drawText("0:00", gx + dp(4f), h - dp(3f), label)
-        val te = "%d:%02d".format(total.toInt() / 60, total.toInt() % 60)
+        val te = "%d:%02d voice".format(total.toInt() / 60, total.toInt() % 60)
         label.textAlign = Paint.Align.RIGHT; c.drawText(te, w - dp(12f), h - dp(3f), label)
+        pts.forEachIndexed { i, p -> if (p.gap) { val px = (x(i - 1) + x(i)) / 2; c.drawRect(px - 0.5f, dp(4f), px + 0.5f, bottom, tick) } }
         guide?.let { g ->
-            val p = Path(); var started = false; var t = 0f
-            while (t <= total) { val gz = g(t); if (gz == null) started = false else if (!started) { p.moveTo(x(t), y(gz)); started = true } else p.lineTo(x(t), y(gz)); t += minOf(0.1f, total / 200f) }
-            c.drawPath(p, guidePaint)
+            val path = Path(); var started = false
+            pts.forEachIndexed { i, p ->
+                val gz = g(p.t)
+                if (gz == null || p.gap) started = false
+                if (gz != null) { if (!started) { path.moveTo(x(i), y(gz)); started = true } else path.lineTo(x(i), y(gz)) }
+            }
+            c.drawPath(path, guidePaint)
         }
-        val p = Path(); var pen = false
-        trace.forEachIndexed { i, v -> if (v <= 0f) pen = false else { val px = x((i + 0.5f) * traceSec); val py = y(v); if (!pen) { p.moveTo(px, py); pen = true } else p.lineTo(px, py) } }
-        c.drawPath(p, line)
+        val path = Path()
+        pts.forEachIndexed { i, p -> if (i == 0 || p.gap) path.moveTo(x(i), y(p.f)) else path.lineTo(x(i), y(p.f)) }
+        c.drawPath(path, line)
     }
 }
 
-
-/** Whole-session pitch line with a playhead; tap or drag to jump. */
 class TraceView(ctx: Context, private val trace: FloatArray, private val traceSec: Float, private val target: Float) : View(ctx) {
     var position = 0f; set(v) { field = v; invalidate() }   // seconds
     var onSeek: ((Float) -> Unit)? = null

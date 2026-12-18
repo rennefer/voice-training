@@ -3,9 +3,10 @@ import { el, header, fmtTime, icons, modal, toast, confirmBox, share } from './u
 import { sessions, saveSession, deleteSession, getSession, saveAudio, getAudio, pending, setPending, S } from './store.js';
 import { Scores } from './engine.js';
 import { histogram, traceView, exerciseChart } from './views.js';
+import { highlights, voicedSegments } from './highlights.js';
 import { byId, sessionLabel, goalPct, DIRS, guide } from './exercises.js';
 import { Scoring } from './scoring.js';
-import { join, encodeMp3, playSamples, audioContext, pling } from './audio.js';
+import { join, encodeMp3, playSamples, audioContext, pling, cutToSegments } from './audio.js';
 import { go, onLeave } from './main.js';
 import { pdfReport } from './pdf.js';
 
@@ -23,6 +24,19 @@ export async function reportScreen(root, idStr) {
 
   root.append(header('Session report', null, () => go(saved ? '#/progress' : '#/voice')),
     el('div.small.soft', { style: { paddingLeft: '58px', marginTop: '-8px' } }, `${dateFmt.format(new Date(s.id))} · ${sessionLabel(s)} · ${fmtTime(s.seconds)} · ${D.short}`));
+
+  // highlights + the whole session's pitch with the silence cut out
+  if (st) {
+    const weekAgo = s.id - 7 * 864e5;
+    const recent = all.filter(x => x.id < s.id && x.id >= weekAgo && x.stats && (x.dir || 'mtf') === dir).map(x => x.stats);
+    const hl = highlights(s, prev, recent);
+    root.append(el('div.panel.col', { style: { gap: '7px' } }, el('div.caps', 'Highlights'),
+      ...hl.map(h => el('div.row', { style: { alignItems: 'flex-start', gap: '9px', fontSize: '14px', lineHeight: 1.4 } },
+        el('span', { style: { color: h.good ? 'var(--brass-l)' : 'var(--soft)', flexShrink: 0 } }, h.good ? '★' : '•'), el('span', h.text)))));
+    if (s.trace.some(f => f > 0)) root.append(el('div.panel.col',
+      el('div.row', el('div.grow', { style: { fontWeight: 500, fontSize: '13px' } }, 'Your voice this session'), el('div.small.soft', 'silence cut out')),
+      exerciseChart(s.trace, s.traceSec, s.target, s.tolerance, null, 150)));
+  }
 
   await playback(root, s, saved);
 
@@ -73,7 +87,8 @@ export async function reportScreen(root, idStr) {
   root.append(el('div.tiny.soft', 'Measured with the phone microphone. Resonance and weight are estimates — compare sessions recorded the same way.'));
 
   const saveBtn = el('button.btn.grow', { onclick: save }, saved ? 'Save changes' : 'Save session');
-  root.append(el('div.row', el('button.ghost.grow', { style: { minHeight: '52px' }, onclick: pdf }, 'PDF report'), saveBtn));
+  const mailBtn = el('button.ghost', { style: { minHeight: '52px', width: '100%' }, onclick: mail }, 'Share for email · PDF + MP3');
+  root.append(el('div.row', el('button.ghost.grow', { style: { minHeight: '52px' }, onclick: pdf }, 'PDF report'), saveBtn), mailBtn);
   if (saved) root.append(el('button.ghost', { onclick: () => confirmBox("Delete this session? It can't be undone.", 'Delete', async () => { await deleteSession(s.id); go('#/progress', true); }) }, 'Delete session'));
 
   if (prompt) s.notePrompt = prompt;
@@ -95,6 +110,28 @@ export async function reportScreen(root, idStr) {
     }
     saveBtn.textContent = 'Saved ✓'; toast('Session saved');
     await celebrate(before);
+  }
+  /** PDF + an MP3 of the session with the silence cut out, shared together (Mail, Messages, Files …). */
+  async function mail() {
+    s.notes = notes.value.trim();
+    mailBtn.disabled = true; mailBtn.textContent = 'Making the recording…';
+    try {
+      const files = [];
+      const audio = await sessionAudio(s, saved);
+      let clip = null;
+      if (audio && s.trace.some(f => f > 0)) {
+        const segs = voicedSegments(s.trace, s.traceSec);
+        clip = await cutToSegments(audio.samples, audio.rate, segs);
+        clip.seconds = clip.samples.length / clip.rate;   // before encoding: the encoder takes over the buffer
+        const mp3 = await encodeMp3(clip.samples, clip.rate, 48, (f) => { mailBtn.textContent = `Making the recording… ${Math.round(f * 100)} %`; });
+        files.push(new File([mp3], fileBase(s) + '_voice.mp3', { type: 'audio/mpeg' }));
+      }
+      mailBtn.textContent = 'Making the PDF…';
+      files.unshift(await pdfReport(s, await sessions(), files.length ? { name: files[0].name, seconds: clip.seconds, size: files[0].size } : null));
+      share(files, 'Voice training report');
+      if (!files[1]) toast('No recording kept for this session — sharing the PDF only', 3500);
+    } catch (e) { toast('Could not make the files: ' + e.message, 4000); }
+    finally { mailBtn.disabled = false; mailBtn.textContent = 'Share for email · PDF + MP3'; }
   }
   async function pdf() {
     s.notes = notes.value.trim();
@@ -139,6 +176,24 @@ async function playback(root, s, saved) {
   function pause() { if (player) from = from + player.position(); stopAudio(); btn.innerHTML = icons.play; btn.setAttribute('aria-label', 'Play recording'); }
   function done() { stopAudio(); from = 0; btn.innerHTML = icons.play; update(0); }
   onLeave(stopAudio);
+}
+
+/** The session's audio as mono Float32: from memory (not saved yet) or the stored MP3. */
+async function sessionAudio(s, saved) {
+  if (s.pcm) {
+    const n = s.pcm.reduce((a, c) => a + c.length, 0), out = new Float32Array(n); let o = 0;
+    for (const c of s.pcm) { for (let i = 0; i < c.length; i++) out[o + i] = c[i] / 32768; o += c.length; }
+    return { samples: out, rate: s.rate };
+  }
+  const blob = saved ? await getAudio(s.id) : null;
+  if (!blob) return null;
+  const buf = await audioContext().decodeAudioData(await blob.arrayBuffer());
+  return { samples: buf.getChannelData(0).slice(), rate: buf.sampleRate };
+}
+
+function fileBase(s) {
+  const d = new Date(s.id), p = (x) => String(x).padStart(2, '0');
+  return `voice_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;
 }
 
 // ---------------------------------------------------------------- celebration
