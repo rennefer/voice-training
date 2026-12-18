@@ -1,6 +1,7 @@
 package app.mp3splitter
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -8,6 +9,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -129,10 +131,10 @@ class MainActivity : AppCompatActivity() {
             try { openFile.launch(arrayOf("audio/*")) } catch (_: Exception) { status("No file picker found") }
         }
         playButton.setOnClickListener { togglePlay() }
-        findViewById<View>(R.id.startMinus).setOnClickListener { nudge(start = true, seconds = -1) }
-        findViewById<View>(R.id.startPlus).setOnClickListener { nudge(start = true, seconds = 1) }
-        findViewById<View>(R.id.endMinus).setOnClickListener { nudge(start = false, seconds = -1) }
-        findViewById<View>(R.id.endPlus).setOnClickListener { nudge(start = false, seconds = 1) }
+        repeatNudge(findViewById(R.id.startMinus), start = true, dir = -1)
+        repeatNudge(findViewById(R.id.startPlus), start = true, dir = 1)
+        repeatNudge(findViewById(R.id.endMinus), start = false, dir = -1)
+        repeatNudge(findViewById(R.id.endPlus), start = false, dir = 1)
         waveform.onSelectionChanged = { _, _ -> updateSelectionText(); updateEstimate() }
 
         // choices, restored from last time
@@ -200,6 +202,8 @@ class MainActivity : AppCompatActivity() {
         waveform = findViewById(R.id.waveform)
         startTime = findViewById(R.id.startTime)
         endTime = findViewById(R.id.endTime)
+        startTime.setOnClickListener { typeTime(start = true) }
+        endTime.setOnClickListener { typeTime(start = false) }
         playButton = findViewById(R.id.playButton)
         qualityBar = findViewById(R.id.qualityBar)
         splitBar = findViewById(R.id.splitBar)
@@ -459,6 +463,51 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- trim + playback ----------
 
+    /** Tap = 1 s; hold = keeps moving, faster the longer you hold (1 s, then 5 s, then 30 s steps). */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun repeatNudge(v: View, start: Boolean, dir: Int) {
+        val h = android.os.Handler(mainLooper)
+        var held = 0
+        val tick = object : Runnable {
+            override fun run() {
+                held++
+                nudge(start, dir * when { held > 25 -> 30; held > 8 -> 5; else -> 1 })
+                h.postDelayed(this, 120)
+            }
+        }
+        v.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { held = 0; nudge(start, dir); h.postDelayed(tick, 450); v.isPressed = true }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { h.removeCallbacks(tick); v.isPressed = false; if (e.actionMasked == MotionEvent.ACTION_UP) v.performClick() }
+            }
+            true
+        }
+    }
+
+    /** Type an exact start or end time (m:ss, h:mm:ss or seconds) — handy for long recordings. */
+    private fun typeTime(start: Boolean) {
+        if (!hasRecording || !waveform.isEnabled) return
+        val input = android.widget.EditText(this).apply {
+            setText(clock(if (start) waveform.selStart else waveform.selEnd)); selectAll()
+            inputType = android.text.InputType.TYPE_CLASS_TEXT; hint = "e.g. 12:30"
+        }
+        val box = android.widget.FrameLayout(this).apply { setPadding((24 * dp).toInt(), (8 * dp).toInt(), (24 * dp).toInt(), 0); addView(input) }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(if (start) "Start at" else "End at")
+            .setMessage("Total length ${clock(waveform.totalSamples)}")
+            .setView(box)
+            .setPositiveButton("Set") { _, _ ->
+                val parts = input.text.toString().trim().replace(',', '.').split(':')
+                val sec = try {
+                    parts.fold(0.0) { acc, p -> acc * 60 + p.toDouble() }
+                } catch (e: NumberFormatException) { status("Write the time like 12:30"); return@setPositiveButton }
+                val smp = (sec * IN_RATE).toLong()
+                if (start) waveform.setSelection(smp, waveform.selEnd) else waveform.setSelection(waveform.selStart, smp)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun nudge(start: Boolean, seconds: Int) {
         if (!waveform.isEnabled) return
         val d = seconds.toLong() * IN_RATE
@@ -582,7 +631,8 @@ class MainActivity : AppCompatActivity() {
         val start = waveform.selStart; val end = waveform.selEnd
         if (end - start < IN_RATE * 2) { status("Select at least 2 seconds"); return }
         cancelFlag.set(false)
-        setControlsEnabled(false); voiceReportButton.isEnabled = true
+        // the analysis works on a copy of the selection, so trimming stays possible meanwhile
+        recordButton.isEnabled = false; newRecButton.isEnabled = false; deleteButton.isEnabled = false; openButton.isEnabled = false; exportButton.isEnabled = false
         voiceReportButton.text = "Analysing… tap to cancel"
         val recordedAt = pcm.lastModified() - (pcm.length() / 2 * 1000 / IN_RATE) + start * 1000 / IN_RATE
         reportJob = lifecycleScope.launch {
@@ -594,7 +644,7 @@ class MainActivity : AppCompatActivity() {
                 } catch (e: Exception) { null }
             }
             voiceReportButton.text = "Voice report from this recording"
-            setControlsEnabled(true)
+            setControlsEnabled(true); updateEstimate()
             if (s != null) {
                 app.mp3splitter.voice.VoiceStore.pending = s
                 startActivity(Intent(this@MainActivity, app.mp3splitter.voice.ReportActivity::class.java))

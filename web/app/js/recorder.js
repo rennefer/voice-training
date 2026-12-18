@@ -1,5 +1,5 @@
 // Record tab: record from the mic (no limit), loudness dial, trim, even out volume, MP3 split into parts.
-import { el, fmtTime, fmtTenths, icons, toast, confirmBox, share, mb, canvasView } from './ui.js';
+import { el, fmtTime, fmtTenths, icons, toast, confirmBox, share, mb, canvasView, modal } from './ui.js';
 import { S, saveSettings, get, put, del } from './store.js';
 import { startMic, decodeFile, playSamples, encodeMp3, resample } from './audio.js';
 import { dial } from './views.js';
@@ -67,7 +67,7 @@ export async function recordScreen(root) {
   // editor
   const selLen = el('div', { style: { fontSize: '28px', fontWeight: 300 } }), ofTotal = el('div.small.soft');
   const wave = waveform();
-  const startT = el('div.mono.small', { style: { minWidth: '62px', textAlign: 'center' } }), endT = el('div.mono.small', { style: { minWidth: '62px', textAlign: 'center' } });
+  const startT = el('button.mono.small', { style: { minWidth: '62px', textAlign: 'center', textDecoration: 'underline dotted' }, 'aria-label': 'Type start time', onclick: () => typeTime(true) }), endT = el('button.mono.small', { style: { minWidth: '62px', textAlign: 'center', textDecoration: 'underline dotted' }, 'aria-label': 'Type end time', onclick: () => typeTime(false) });
   const nudge = (which, s) => { const r = rec.rate; if (which) setSel(selStart + s * r, selEnd); else setSel(selStart, selEnd + s * r); };
   const playBtn = el('button.round.metal', { 'aria-label': 'Play selection', html: icons.play, onclick: togglePlay });
   const small = (t, f, label) => el('button.round', { style: { width: '36px', height: '36px', fontSize: '18px' }, 'aria-label': label, onclick: f }, t);
@@ -171,6 +171,19 @@ export async function recordScreen(root) {
     setSel(0, rec.samples.length);
     status.textContent = rec.name;
   }
+  /** Type an exact start or end time (m:ss, h:mm:ss or seconds) — handy for long recordings. */
+  function typeTime(isStart) {
+    if (!rec) return;
+    const inp = el('input', { type: 'text', inputmode: 'decimal', value: fmtTime((isStart ? selStart : selEnd) / rec.rate), 'aria-label': isStart ? 'Start time' : 'End time' });
+    modal(el('div.col', el('div.h2', isStart ? 'Start at' : 'End at'), el('div.small.soft', `Total length ${fmtTime(rec.samples.length / rec.rate)} · write like 12:30`), inp),
+      [{ label: 'Cancel' }, { label: 'Set', primary: true, onClick: () => {
+        const sec = inp.value.trim().replace(',', '.').split(':').reduce((a, p) => a * 60 + parseFloat(p), 0);
+        if (!isFinite(sec)) { toast('Write the time like 12:30'); return; }
+        if (isStart) setSel(sec * rec.rate, selEnd); else setSel(selStart, sec * rec.rate);
+      } }]);
+    setTimeout(() => { inp.focus(); inp.select(); }, 50);
+  }
+
   function setSel(a, b) {
     const n = rec.samples.length, minLen = Math.floor(rec.rate / 2);
     a = Math.max(0, Math.min(Math.round(a), n - minLen)); b = Math.max(a + minLen, Math.min(Math.round(b), n));
